@@ -32,3 +32,17 @@ Save results separately.
 Single-image debugging experiment, not held-out evaluation.
 The target is provisional, not expert-validated.
 This does not establish detection of all 20 landmarks.
+
+## LeakyReLU comparison — completed
+
+Changed only the heatmap-head activation from ReLU to
+LeakyReLU(negative_slope=0.1). Trained from scratch with
+the same seed, annotation, optimizer and 2000-step budget.
+
+- Final printed training loss: 0.000001.
+- Prediction: [79.032258, 127.741935].
+- Target: [77, 127].
+- Training point error: 2.163456 pixels.
+- Prediction reached the nearest representable heatmap-grid cell.
+- The single-point fitting test passed.
+- Generalization and the other 19 landmarks remain untested.
