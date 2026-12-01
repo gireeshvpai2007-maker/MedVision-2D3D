@@ -28,11 +28,11 @@ class KneeLandmarkModel(nn.Module):
         )
 
         self.heatmap_head = nn.Sequential(
-            nn.Conv2d(256, 128, kernel_size=3, padding=1),
-            nn.ReLU(),
+          nn.Conv2d(256, 128, kernel_size=3, padding=1),
+          nn.LeakyReLU(negative_slope=0.1),
 
-            nn.Conv2d(128, num_landmarks, kernel_size=1)
-        )
+        nn.Conv2d(128, num_landmarks, kernel_size=1)
+      )
 
     def forward(self, x):
         x = self.features(x)
