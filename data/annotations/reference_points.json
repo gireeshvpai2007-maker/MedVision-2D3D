@@ -1,0 +1,38 @@
+[
+  {
+    "image": "../processed/reference/anterior.png",
+    "points": [
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null
+    ]
+  },
+  {
+    "image": "../processed/reference/lateral.png",
+    "points": [
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null
+    ]
+  },
+  {
+    "image": "../processed/reference/posterior.png",
+    "points": [
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null
+    ]
+  },
+  {
+    "image": "../processed/reference/medial.png",
+    "points": [
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null,
+      null, null, null, null, null
+    ]
+  }
+]
