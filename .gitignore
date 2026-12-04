@@ -32,3 +32,12 @@ experiments/*/outputs/
 # OS
 .DS_Store
 Thumbs.db
+.venv/
+__pycache__/
+*.pyc
+*.pt
+*.pth
+data/raw/reference/
+data/processed/reference/
+results/anterior_debug*/
+/results/anterior_reference_fit/
