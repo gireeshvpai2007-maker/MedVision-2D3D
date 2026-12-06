@@ -157,3 +157,42 @@ The team is receiving industrial guidance from Abhishek Rhisheekesan on the proj
 ### Current Development Priority
 
 The immediate CSE priority remains the 20-landmark knee detection and tracking pipeline. The rover/camera movement concept will be treated as a parallel hardware and systems-engineering direction that can be integrated progressively.
+
+## 2026-12-03 — Anterior landmarks and rover progress
+
+### Anterior landmark detection
+
+- Train the first participant pilot using data from 10–15 people.
+- Start with the anterior view. Use every landmark indicated in the anterior reference and keep the canonical numbering across views.
+- Label each person's frames using the same landmark definitions. Record an unavailable or ambiguous point as missing and review anatomical placement with the research team.
+
+### Rover and pace estimation
+
+Vani and Gireesh will develop the walking-speed estimator. Use timestamped video frames and the previous frame as the reference for each new frame. Begin with a straight-line, line-following rover at a single preset speed. The ESP32 runs the rover and actuates the motors. The Raspberry Pi is the edge processor for speed commands and the eventual feedback loop.
+
+| Order | Demonstration |
+| --- | --- |
+| 1 | Follow a straight line at a single preset speed. |
+| 2 | Capture frames of a walking person on the rover and send them to the host processor for recording and inspection. |
+| 3 | Estimate the person's walking speed from consecutive frames. |
+| 4 | Compare the estimate with rover motion and adjust the rover speed on the Raspberry Pi through the ESP32. |
+
+The meeting notes say that three steps can be done by the 13th. The table treats those as the first three demonstrations and assumes 13 December 2026. Confirm that interpretation with the team. Adaptive speed matching and synchronization across all cameras are later stages.
+
+### Gait parameters discussed
+
+| Category | Examples |
+| --- | --- |
+| Kinetics | Forces exerted, such as ground reaction force. |
+| Kinematics | Joint angles and movement, including extension. |
+| Spatiotemporal | Walking speed and other measures of distance and time. |
+
+### Proposed edge experiment
+
+1. Start with a fixed camera and a marked walkway. Track a consistent ground-plane position along the walkway, such as the bottom center of the person's bounding box as a first approximation. Use calibration points with measured positions to convert image coordinates to metres. The tracked image point must correspond approximately to the floor plane.
+2. For each valid frame, calculate signed along-track speed as the difference between current and previous ground positions divided by the capture timestamp difference. Smooth estimates over a short window. Reset on track loss or a long gap, and skip frames with invalid timestamps.
+3. Compare estimated speed with distance divided by elapsed time between walkway marks. Log speed error, frame rate and end-to-end latency on the Raspberry Pi before integrating control.
+4. Repeat at a preset rover speed. A rover-mounted camera measures relative motion, so recover the camera's movement using a shared ground reference or measured rover motion before comparing walking speed in metres per second. When both move along the same axis, add signed rover speed to signed relative speed along that axis.
+5. When speed matching is tested, have the Pi send bounded speed setpoints to the ESP32. Use measured rover speed if available, and define stop behavior for stale commands or lost tracking. Test on the controlled track before operating alongside a walker.
+
+Background for the calibration experiment is available in the [OpenCV camera pose tutorial](https://docs.opencv.org/5.0/py_tutorials/py_calib3d/py_pose/py_pose.html).
