@@ -40,4 +40,4 @@ __pycache__/
 data/raw/reference/
 data/processed/reference/
 results/anterior_debug*/
-/results/anterior_reference_fit/
+/results/anterior_reference_fit//.venv312/
