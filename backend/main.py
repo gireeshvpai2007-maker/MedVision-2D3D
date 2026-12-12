@@ -1,5 +1,5 @@
+from pydantic import BaseModel, Field, StrictFloat, StrictInt
 from io import BytesIO
-
 from fastapi import UploadFile, File, HTTPException
 from PIL import Image, UnidentifiedImageError
 from fastapi import FastAPI
@@ -71,3 +71,39 @@ async def upload_image(file: UploadFile = File(...)):
         "height": image.height,
         "content_type": file.content_type
     }
+
+class AnteriorAnnotation(BaseModel):
+    width: StrictInt = Field(gt=0)
+    height: StrictInt = Field(gt=0)
+    points: list[tuple[StrictInt | StrictFloat, StrictInt | StrictFloat] | None]
+
+
+@app.post("/api/v1/annotations/validate")
+def validate_annotation(annotation: AnteriorAnnotation):
+    if len(annotation.points) != 20:
+        raise HTTPException(status_code=422, detail="Provide exactly 20 landmark slots.")
+
+    labelled = 0
+    for landmark_id, point in enumerate(annotation.points, start=1):
+        if point is None:
+            continue
+
+        if landmark_id > 12:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Landmark {landmark_id} must be null for an anterior crop.",
+            )
+
+        x, y = point
+        if not (0 <= x < annotation.width and 0 <= y < annotation.height):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Landmark {landmark_id} is outside the crop.",
+            )
+
+        labelled += 1
+
+    if labelled == 0:
+        raise HTTPException(status_code=422, detail="Label at least one landmark.")
+
+    return {"valid": True, "labelled": labelled}
