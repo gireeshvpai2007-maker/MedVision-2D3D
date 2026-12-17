@@ -176,6 +176,20 @@ More detailed planning is documented in:
 
 ---
 
+## Run anterior landmark prediction on a video
+
+Use the checkpoint from the image trainer. Install PyAV in the same environment with `python -m pip install av`.
+
+```console
+python tools/predict_anterior_video.py path/to/anterior_model.pt path/to/front.mp4 path/to/mask.png --output data/processed/front_landmarks.jsonl
+```
+
+The video must show the anterior view. For a video that already contains a knee crop, supply a binary PNG mask with the same dimensions as the video. For a fixed crop within a larger frame, add `--roi X Y WIDTH HEIGHT` and supply a mask sized to that crop. White pixels mark the allowed region. The crop and mask are reused across frames, so the knee must remain aligned with them throughout the clip.
+
+Each JSONL row contains a zero-based `frame_index`, `timestamp_ms` measured from the first decoded frame using the video's presentation timestamps, and predictions for landmark IDs 1–12. Candidate points use full-frame pixel coordinates. Peaks outside the mask have status `undetected` and a null point. Use `--every-n-frames N` to sample frames while preserving their original frame indices and timestamps.
+
+For training, annotate still images or selected video frames using the existing image manifest. Keep all frames from the same participant in the same split. A checkpoint fitted to one reference image can verify the pipeline. Evaluate detection on held-out participants before drawing accuracy conclusions.
+
 ## 🧠 Development Stages
 
 ### Stage 1 — Dataset Understanding 🔄

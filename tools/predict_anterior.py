@@ -22,27 +22,52 @@ def reject_outside_region(peaks, heatmap_size, mask):
     return results
 
 
+def load_mask(path):
+    with Image.open(path) as source:
+        mask = source.convert("L")
+    if any(value not in (0, 255) for _, value in mask.getcolors()):
+        raise ValueError("Use a binary (0/255) mask aligned with the input crop.")
+    return mask
+
+
+def load_model(checkpoint):
+    from train_landmarks import KneeLandmarkModel
+    import torch
+
+    model = KneeLandmarkModel()
+    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"])
+    model.eval()
+    return model
+
+
+def predict_landmarks(model, crop, mask):
+    from train_landmarks import decode_heatmaps, image_tensor
+    import torch
+
+    if mask.size != crop.size:
+        raise ValueError("Use a binary (0/255) mask aligned with the input crop.")
+    with torch.inference_mode():
+        maps = model(image_tensor(crop).unsqueeze(0))[0][:12]
+    peaks = decode_heatmaps(maps)
+    return reject_outside_region(peaks, (maps.shape[2], maps.shape[1]), mask)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("crop", type=Path)
     parser.add_argument("mask", type=Path, help="Same dimensions as the crop. White marks the visible region.")
     args = parser.parse_args()
-    from train_landmarks import KneeLandmarkModel, decode_heatmaps, image_tensor, open_image
-    import torch
+    from train_landmarks import open_image
 
-    crop = open_image(args.crop)
-    with Image.open(args.mask) as source:
-        mask = source.convert("L")
-    if mask.size != crop.size or any(value not in (0, 255) for _, value in mask.getcolors()):
-        parser.error("Use a binary (0/255) mask aligned with the input crop.")
-    model = KneeLandmarkModel()
-    model.load_state_dict(torch.load(args.checkpoint, map_location="cpu", weights_only=True)["state_dict"])
-    model.eval()
-    with torch.inference_mode():
-        maps = model(image_tensor(crop).unsqueeze(0))[0][:12]
-    peaks = decode_heatmaps(maps)
-    results = reject_outside_region(peaks, (maps.shape[2], maps.shape[1]), mask)
+    try:
+        crop = open_image(args.crop)
+        mask = load_mask(args.mask)
+        if mask.size != crop.size:
+            raise ValueError("Use a binary (0/255) mask aligned with the input crop.")
+        results = predict_landmarks(load_model(args.checkpoint), crop, mask)
+    except ValueError as error:
+        parser.error(str(error))
     print(json.dumps(results, indent=2))
 
 
