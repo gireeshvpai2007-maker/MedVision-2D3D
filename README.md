@@ -192,6 +192,12 @@ For training, annotate still images or selected video frames using the existing 
 
 ### Measure landmark error on a video
 
+Use the local annotation window to click landmarks and save full-frame pixel coordinates. The optional crop changes the display only. Open an existing labels file with the same command to continue editing those labels. Save before closing the window.
+
+```console
+python tools/label_anterior_video.py data/raw/front/front.mp4 --frames 0 20 40 --roi 100 700 700 550 --output data/processed/front_labels.json
+```
+
 Label selected frames from the same video using zero-based `frame_index` values and full-frame pixel coordinates. The labels file is a JSON array. Each row has `frame_index` and `points`, an array of 20 slots in landmark ID order. Use `[x, y]` for a manually labeled point and `null` for an unavailable label. IDs 13–20 are `null` for the anterior view. For example, this row labels only ID 1 on frame 20.
 
 ```json
