@@ -190,6 +190,22 @@ Each JSONL row contains a zero-based `frame_index`, `timestamp_ms` measured from
 
 For training, annotate still images or selected video frames using the existing image manifest. Keep all frames from the same participant in the same split. A checkpoint fitted to one reference image can verify the pipeline. Evaluate detection on held-out participants before drawing accuracy conclusions.
 
+### Measure landmark error on a video
+
+Label selected frames from the same video using zero-based `frame_index` values and full-frame pixel coordinates. The labels file is a JSON array. Each row has `frame_index` and `points`, an array of 20 slots in landmark ID order. Use `[x, y]` for a manually labeled point and `null` for an unavailable label. IDs 13–20 are `null` for the anterior view. For example, this row labels only ID 1 on frame 20.
+
+```json
+[
+  {"frame_index": 20, "points": [[320, 450], null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]}
+]
+```
+
+```console
+python tools/evaluate_anterior_video.py data/processed/front_landmarks.jsonl data/processed/front_labels.json
+```
+
+The report includes mean and median pixel error for matched points and counts missing predictions separately, overall and per landmark. Manual labels are required to measure error. Include every labeled frame in the inference output and use a consistent participant and knee within the video.
+
 ## 🧠 Development Stages
 
 ### Stage 1 — Dataset Understanding 🔄
