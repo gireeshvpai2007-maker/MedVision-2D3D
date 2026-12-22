@@ -3,6 +3,7 @@ from io import BytesIO
 from fastapi import UploadFile, File, HTTPException
 from PIL import Image, UnidentifiedImageError
 from fastapi import FastAPI
+from backend.registry import router as registry_router
 
 # Create our FastAPI application
 app = FastAPI(
@@ -11,6 +12,8 @@ app = FastAPI(
     version="1.0.0"
 )
 
+
+app.include_router(registry_router)
 
 @app.get("/")
 def home():
