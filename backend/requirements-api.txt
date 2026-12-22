@@ -1,0 +1,6 @@
+fastapi>=0.110
+pydantic>=2,<3
+uvicorn
+python-multipart
+Pillow
+httpx
