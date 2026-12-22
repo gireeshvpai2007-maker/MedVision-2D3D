@@ -3,6 +3,10 @@
 python tools/multiview_video.py front.mp4 rear.mp4 left.mp4 right.mp4 --output run.jsonl
 Add --offset-ms 10 -5 0 for measured rear/left/right start offsets.
 Add --checkpoint model.pt --mask mask.png [--roi X Y W H] for front inference.
+For shared experimental inference use --checkpoint model.pt --views views.json
+instead of --mask. Supply front, rear, left and right keys, each with
+{"mask":"relative/path.png","roi":[x,y,width,height]} (roi optional).
+All views use the anterior decoder (IDs 1-12 only). Validate independently.
 Zero offsets assume simultaneous starts. Matches may repeat at lower frame rates.
 """
 import argparse
@@ -56,6 +60,27 @@ class Matcher:
         return None
 
 
+def shared_streams(videos, checkpoint, config):
+    from predict_anterior_video import load_mask, load_model, video_predictions
+    settings = json.loads(config.read_text(encoding="utf8"))
+    if not isinstance(settings, dict) or set(settings) != set(VIEWS):
+        raise ValueError("Specify front, rear, left and right in the views file")
+    model = load_model(checkpoint)
+    streams = []
+    for view, video in zip(VIEWS, videos):
+        entry = settings[view]
+        if not isinstance(entry, dict) or not isinstance(entry.get("mask"), str):
+            raise ValueError(f"Missing mask for {view}")
+        roi = entry.get("roi")
+        if roi is not None and (not isinstance(roi, list) or len(roi) != 4
+                                or any(type(n) is not int for n in roi)
+                                or min(roi[:2]) < 0 or min(roi[2:]) < 1):
+            raise ValueError(f"Invalid ROI for {view}")
+        mask = load_mask(config.parent / entry["mask"])
+        streams.append(video_predictions(video, model, mask, roi))
+    return streams
+
+
 def run(args):
     paths = [getattr(args, v) for v in VIEWS]
     if len({p.resolve() for p in paths}) != 4:
@@ -64,19 +89,24 @@ def run(args):
         raise ValueError("Choose a new output path")
     if not all(map(math.isfinite, [args.tolerance_ms, *args.offset_ms])) or args.tolerance_ms < 0:
         raise ValueError("Use finite offsets and a finite nonnegative tolerance")
-    if bool(args.mask) != bool(args.checkpoint) or (args.roi and not args.mask):
+    if args.views and (not args.checkpoint or args.mask or args.roi):
+        raise ValueError("--views requires --checkpoint and per-view masks/ROIs only")
+    if not args.views and bool(args.mask) != bool(args.checkpoint) or (args.roi and not args.mask):
         raise ValueError("Front inference requires both checkpoint and mask")
     if args.roi and (min(args.roi[:2]) < 0 or min(args.roi[2:]) < 1):
         raise ValueError("Invalid ROI")
     with ExitStack() as stack:
         videos = [stack.enter_context(av.open(str(p))) for p in paths]
         front = frames(videos[0])
-        if args.checkpoint:
+        side = list(map(frames, videos[1:]))
+        if args.views:
+            front, *side = shared_streams(videos, args.checkpoint, args.views)
+        elif args.checkpoint:
             from predict_anterior_video import load_mask, load_model, video_predictions
             front = video_predictions(videos[0], load_model(args.checkpoint),
                                       load_mask(args.mask), args.roi)
-        others = {v: Matcher(frames(c), offset) for v, c, offset in
-                  zip(VIEWS[1:], videos[1:], args.offset_ms)}
+        others = {v: Matcher(c, offset) for v, c, offset in
+                  zip(VIEWS[1:], side, args.offset_ms)}
         missing = dict.fromkeys(others, 0)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         tmp = NamedTemporaryFile("w", dir=args.output.parent, delete=False, encoding="utf8")
@@ -89,6 +119,11 @@ def run(args):
                 for name, matcher in others.items():
                     group[name] = matcher.match(time, args.tolerance_ms)
                     missing[name] += group[name] is None
+                if args.views:
+                    for view, record in group.items():
+                        if record is not None:
+                            record["decoder"] = "anterior_ids_1_12"
+                            record["experimental_cross_view"] = view != "front"
                 print(json.dumps(dict(timestamp_ms=time, views=group), allow_nan=False), file=tmp)
         # Publish only complete output without overwriting a concurrent run.
         args.output.hardlink_to(path)
@@ -102,6 +137,7 @@ if __name__ == "__main__":
     parser.add_argument("--offset-ms", type=float, nargs=3, default=[0]*3)
     parser.add_argument("--tolerance-ms", type=float, default=20)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--views", type=Path)
     parser.add_argument("--mask", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--roi", type=int, nargs=4)
@@ -109,3 +145,4 @@ if __name__ == "__main__":
         run(parser.parse_args())
     except (ValueError, OSError, RuntimeError, av.FFmpegError, KeyError) as exc:
         parser.error(str(exc))
+
