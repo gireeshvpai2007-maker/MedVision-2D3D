@@ -2,6 +2,35 @@
 
 > **AI-driven multi-view knee landmark detection and 2D-to-3D reconstruction research**
 
+## Run MedVision locally
+
+Use **Windows Command Prompt (cmd.exe)** with Git and 64-bit Python 3.12. Start in a folder where `MedVision-run` and `MedVision-camera` do not exist. This keeps any existing checkout untouched. The registry and camera scripts are on separate branches.
+
+```cmd
+git clone --branch feature/patient-registry https://github.com/gireeshvpai2007-maker/MedVision-2D3D.git MedVision-run
+cd MedVision-run
+git worktree add --detach ..\MedVision-camera origin/feature/anterior-landmark-pilot
+py -3.12 -m venv .venv
+call .venv\Scripts\activate.bat
+python -m pip install -r backend\requirements-api.txt av numpy
+python -m backend.demo ..\MedVision-camera
+```
+
+Look for `PASS: 4 cameras, 5 aligned frames, registry files present`. The example creates a synthetic patient and visit, generates four small MP4s, matches frames by timestamp and checks the saved files through FastAPI.
+
+**Include model inference and evaluation** by running these two additional commands in the same window.
+
+```cmd
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m backend.demo ..\MedVision-camera --with-model
+```
+
+The second run trains for one step on artificial dots, applies one checkpoint to four streams and evaluates the front view. These checks establish that the software runs. Landmark accuracy on real recordings remains unverified.
+
+[Open the full run guide](https://github.com/gireeshvpai2007-maker/MedVision-2D3D/blob/feature/patient-registry/backend/README.md) for existing checkouts, the API, camera setup, training, labeling, evaluation and troubleshooting.
+
+## Research overview
+
 MedVision-2D3D is an interdisciplinary research project focused on developing a computer-vision pipeline for extracting meaningful 3D information from multiple 2D observations of the knee.
 
 The **current implementation stage** focuses on detecting and tracking standardized knee landmarks from 2D video captured using a four-camera setup. The resulting multi-view landmark data is intended to provide the foundation for later 3D reconstruction, biomechanical analysis, and expert-guided clinical interpretation.
@@ -362,13 +391,13 @@ Raw clinical data should remain in the approved storage environment.
 
 ## 🚧 Current Status
 
-**Research phase:** Initial AI/computer-vision task definition and system-design expansion.
+**Research phase:** The registry and video tools run together in a synthetic example using two feature branches. The example covers file handling, time alignment, checkpoint loading and evaluation.
 
 **Current AI focus:** Four-camera 2D knee landmark detection and temporal tracking using the standardized 20-point reference.
 
 **New systems direction:** Prototype a rover-mounted camera platform for controlled sideways movement and smoother subject tracking.
 
-**Next AI milestone:** Receive and inspect the actual dataset and annotation resources before selecting and training the baseline model.
+**Next AI milestone:** Confirm view-specific labels and timing with the research team, then measure detection error and missing predictions on independent, approved recordings.
 
 **Next systems milestone:** Define and prototype the rover/camera movement requirements without committing to an unverified hardware architecture.
 
