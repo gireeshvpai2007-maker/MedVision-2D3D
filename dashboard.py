@@ -77,76 +77,157 @@ def run(folder, script, *args):
 
 
 st.set_page_config(page_title="MedVision | Research", layout="wide")
-st.title("MedVision  /  Research sessions")
-st.caption("Local prototype · Synthetic data only · Predictions are experimental")
+
+PAGES = ["Home", "Patients", "Recording sessions", "AI processing", "Results", "Database"]
+state = st.session_state
+state.setdefault("page", "Home")
+state.setdefault("history", [])
+
+
+def go(page, patient=None, visit=None):
+    if page != state.page:
+        state.history = [] if page == "Home" else (state.history + [state.page])[-20:]
+        state.page = page
+    if patient:
+        state.pid = patient
+        state.sid = visit
+
+
+def back():
+    state.page = state.history.pop() if state.history else "Home"
+
+
+def status(row):
+    path = root / "sessions" / str(UUID(row["session_id"]))
+    return {"Session": row["session_id"], "Patient": row["patient_id"],
+            "Created (UTC)": row["created_utc"], "Knee": row["knee"],
+            "Cameras": sum((path / (v + ".mp4")).is_file() for v in VIEWS),
+            "Aligned": (path / "aligned.jsonl").is_file(),
+            "Predictions": (path / "front.jsonl").is_file()}
+
+
 with database() as (db, root):
     patients = [dict(r) for r in db.execute("SELECT * FROM patients ORDER BY rowid DESC")]
     visits = [dict(r) for r in db.execute("SELECT * FROM sessions ORDER BY rowid DESC")]
+
+page = state.page
 with st.sidebar:
-    st.header("Research registry")
-    st.caption("SQLite database")
-    st.code(str(root / "registry.sqlite3"), language=None)
-    st.metric("Patients", len(patients))
-    st.metric("Recording sessions", len(visits))
-    if st.button("Register demo patient"):
-        st.session_state.patient = create_patient()["patient_id"]
-        st.rerun()
-    if st.button("Run four-camera demo", type="primary"):
-        if not (tools / "multiview_video.py").exists():
-            st.error(f"Camera tools missing at {tools}")
-        else:
-            with st.spinner("Generating clips and running the shared model…"):
-                pid = create_patient()["patient_id"]
-                st.session_state.patient = pid
-                sid = create_session(UUID(pid), Session(knee="left"))["session_id"]
-                target = root / "sessions" / sid
-                try:
+    st.title("MedVision")
+    st.caption("KNEE LANDMARK RESEARCH")
+    for name in PAGES:
+        st.button(name, on_click=go, args=(name,), use_container_width=True,
+                  type="primary" if page == name else "secondary")
+    st.divider()
+    st.caption(f"Local SQLite  /  {len(patients)} patients  /  {len(visits)} sessions")
+    st.caption("Synthetic data only · Experimental predictions")
+
+if page != "Home":
+    st.button("← Back", on_click=back)
+st.title("Research dashboard" if page == "Home" else page)
+if state.get("notice"):
+    st.success(state.pop("notice"))
+
+if page == "Home":
+    summary = [status(v) for v in visits]
+    for col, label, value in zip(st.columns(4), ["Patients", "Sessions", "Aligned", "With predictions"],
+            [len(patients), len(visits), sum(s["Aligned"] for s in summary),
+             sum(s["Predictions"] for s in summary)]):
+        with col.container(border=True):
+            st.metric(label, value)
+    a, b = st.columns([3, 2])
+    with a.container(border=True):
+        st.subheader("Recording coverage")
+        st.caption("Sessions grouped by number of camera files")
+        st.bar_chart({"Cameras": [str(i) for i in range(5)],
+                      "Sessions": [sum(s["Cameras"] == i for s in summary) for i in range(5)]},
+                     x="Cameras", y="Sessions", color="#149987", height=190)
+    with b.container(border=True):
+        st.subheader("Quick start")
+        st.button("Manage patients", on_click=go, args=("Patients",))
+        st.caption("Create a synthetic visit, train on dots and run four views. This checks execution only.")
+        if st.button("Run four-camera demo", type="primary"):
+            try:
+                if not (tools / "multiview_video.py").is_file():
+                    raise ValueError(f"Missing camera tools at {tools}")
+                with st.status("Creating synthetic session…", expanded=True) as progress:
+                    pid = create_patient()["patient_id"]
+                    sid = create_session(UUID(pid), Session(knee="left"))["session_id"]
+                    target = root / "sessions" / sid
                     make_inputs(target)
+                    progress.update(label="Training and processing four videos…")
                     process(target, tools, True)
-                    st.rerun()
-                except Exception as exc:
-                    st.error(str(exc))
-    st.caption("Each demo creates a new synthetic patient and visit. One training step uses artificial dots.")
-with st.expander("Inspect SQLite records"):
-    st.write("Patients")
-    st.dataframe(patients)
-    st.write("Sessions")
-    st.dataframe(visits)
-if not patients:
-    st.info("Run the four-camera demo or register a demo patient in the sidebar.")
+                go("Results", pid, sid)
+                state.notice = "Demo complete. Four views aligned across five synthetic frames."
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+    st.subheader("Recent sessions")
+    if not summary:
+        st.info("Start a demo or register a patient.")
+    for s in summary[:5]:
+        a, b, c = st.columns([3, 3, 1])
+        a.write(f"{s['Created (UTC)']} UTC · {s['Knee']}")
+        b.write(f"{s['Patient'][:8]} · {s['Cameras']}/4 cameras")
+        dest = "Results" if s["Predictions"] or s["Aligned"] else "Recording sessions"
+        c.button("Open", key="open"+s["Session"], on_click=go,
+                 args=(dest, s["Patient"], s["Session"]))
     st.stop()
-pid = st.selectbox("Patient ID", [p["patient_id"] for p in patients], key="patient")
-a, b = st.columns([2, 1])
-knee = a.selectbox("Knee", ["left", "right", "both"])
-if b.button("Create session"):
-    create_session(UUID(pid), Session(knee=knee))
-    st.rerun()
+
+if page == "Database":
+    st.code(str(root / "registry.sqlite3"), language=None)
+    st.caption("Read-only view · Dates are UTC. Video files live alongside the database.")
+    for title, rows in [("Patients", patients), ("Recording sessions", visits)]:
+        st.subheader(f"{title} ({len(rows)})")
+        st.dataframe(rows, hide_index=True)
+    st.stop()
+
+ids = [p["patient_id"] for p in patients]
+if page == "Patients":
+    if st.button("Register demo patient", type="primary"):
+        go("Recording sessions", create_patient()["patient_id"])
+        state.notice = "Patient registered. Choose a knee to create the first session."
+        st.rerun()
+    query = st.text_input("Search by patient ID").strip().lower()
+    ids = [key for key in ids if query in key.lower()]
+if not ids:
+    st.info("No matching patients. Register a demo patient on the Patients page.")
+    st.stop()
+selected = state.get("pid")
+pid = st.selectbox("Patient ID", ids, index=ids.index(selected) if selected in ids else 0,
+                   key="patient_"+page)
+if selected != pid:
+    state.pid, state.sid = pid, None
 records = get_patient(UUID(pid))["sessions"][::-1]
-if not records:
-    st.info("Create a session to add clips.")
+if page == "Patients":
+    st.subheader(f"Visit history ({len(records)})")
+    if records:
+        st.dataframe([status(r) for r in records], hide_index=True)
+    st.button("Manage recordings", on_click=go, args=("Recording sessions", pid))
     st.stop()
-record = st.selectbox("Recording session", records, format_func=lambda r:
-                      f"{r['created_utc']} UTC   /   {r['knee']}   /   {r['session_id']}")
-sid = record["session_id"]
+if page == "Recording sessions":
+    knee = st.selectbox("Knee for new session", ["left", "right", "both"])
+    if st.button("Create session"):
+        state.sid = create_session(UUID(pid), Session(knee=knee))["session_id"]
+        state.notice = "Session created."
+        st.rerun()
+if not records:
+    st.info("This patient has no visits. Create one under Recording sessions.")
+    st.stop()
+options = [r["session_id"] for r in records]
+names = {r["session_id"]: f"{r['created_utc']} UTC · {r['knee']} · {r['session_id']}" for r in records}
+sid = st.selectbox("Recording session", options, format_func=names.get,
+                   index=options.index(state.sid) if state.get("sid") in options else 0,
+                   key=page+pid+options[0])
+state.sid = sid
+record = records[options.index(sid)]
 folder = root / "sessions" / str(UUID(sid))
-st.caption(str(folder))
 for col, view in zip(st.columns(4), VIEWS):
     col.metric(view.title(), "Ready" if record["cameras"][view]["present"] else "Missing")
 aligned = folder / "aligned.jsonl"
 front = folder / "front.jsonl"
 preview = folder / "preview.mp4"
-if aligned.exists():
-    counts = dict.fromkeys(VIEWS, 0)
-    with aligned.open() as rows:
-        for line in rows:
-            for view, data in json.loads(line)["views"].items():
-                counts[view] += int(data is not None)
-    st.success(f"Frame counts after alignment  ·  {counts}")
-    with st.expander("First aligned frame"):
-        with aligned.open() as rows:
-            st.json(json.loads(next(rows)))
 try:
-    if not aligned.exists():
+    if page == "Recording sessions" and not aligned.exists():
         with st.expander("Add synthetic camera videos", expanded=True):
             for v in VIEWS:
                 dest = folder / (v + ".mp4")
@@ -155,25 +236,51 @@ try:
                     if file and st.button("Save " + v, key="save"+sid+v):
                         save_clip(file, dest)
                         st.rerun()
-        if all(record["cameras"][v]["present"] for v in VIEWS):
-            st.caption("Assumes simultaneous starts. Tolerance 20 ms. Separate takes cannot verify synchronization.")
+    if page == "Recording sessions":
+        st.button("Continue to processing", on_click=go, args=("AI processing",))
+        st.stop()
+    if page == "AI processing":
+        if aligned.exists():
+            st.success("Alignment saved")
+        elif all(record["cameras"][v]["present"] for v in VIEWS):
+            st.caption("Simultaneous starts assumed · 20 ms tolerance")
             if st.button("Align four recordings"):
-                run(folder, "multiview_video.py", *(v+".mp4" for v in VIEWS), "--output", aligned)
-                st.rerun()
-    if (folder / "front.mp4").exists() and not front.exists():
-        st.subheader("Front-view inference")
-        models = sorted((camera / "results").rglob("*.pt"))
-        if models:
-            model = st.selectbox("Trusted local checkpoint", models)
-            mask = st.file_uploader("Full-frame binary mask (PNG)", type=["png"], key=sid+"mask")
-            if mask and st.button("Predict front landmarks"):
-                with TemporaryDirectory(dir=folder) as tmp:
-                    path = Path(tmp) / "mask.png"
-                    path.write_bytes(mask.getvalue())
-                    run(folder, "predict_anterior_video.py", model.resolve(), "front.mp4", path, "--output", front)
+                with st.spinner("Matching timestamps…"):
+                    run(folder, "multiview_video.py", *(v+".mp4" for v in VIEWS), "--output", aligned)
                 st.rerun()
         else:
-            st.info("Place a trusted anterior checkpoint in the camera checkout's results folder.")
+            st.info("Upload all four clips for alignment. Front inference needs only the front clip.")
+        if front.exists():
+            st.success("Front predictions saved")
+        if (folder / "front.mp4").exists() and not front.exists():
+            st.subheader("Front-view inference")
+            models = sorted((camera / "results").rglob("*.pt"))
+            if models:
+                model = st.selectbox("Trusted local checkpoint", models)
+                mask = st.file_uploader("Full-frame binary mask (PNG)", type=["png"], key=sid+"mask")
+                if mask and st.button("Predict front landmarks"):
+                    with TemporaryDirectory(dir=folder) as tmp:
+                        path = Path(tmp) / "mask.png"
+                        path.write_bytes(mask.getvalue())
+                        run(folder, "predict_anterior_video.py", model.resolve(), "front.mp4", path, "--output", front)
+                    st.rerun()
+            else:
+                st.info("Place a trusted anterior checkpoint in the camera checkout's results folder.")
+        st.button("View results", on_click=go, args=("Results",))
+        st.stop()
+    if not aligned.exists() and not front.exists():
+        st.info("No outputs for this visit yet. Open AI processing to begin.")
+    if aligned.exists():
+        counts = dict.fromkeys(VIEWS, 0)
+        with aligned.open() as rows:
+            for line in rows:
+                for view, data in json.loads(line)["views"].items():
+                    counts[view] += int(data is not None)
+        st.subheader("Matched frames")
+        st.dataframe([counts], hide_index=True)
+        with st.expander("First aligned frame"):
+            with aligned.open() as rows:
+                st.json(json.loads(next(rows)))
     if front.exists():
         st.subheader("Front-view candidates")
         with front.open() as rows:
