@@ -116,25 +116,44 @@ def empty_folder(path):
         return False
 
 
+def backup_registry(root):
+    backups = root / "backups"
+    backups.mkdir(mode=0o700, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    backup = backups / f"registry-{stamp}.sqlite3"
+    source = sqlite3.connect(str(root / "registry.sqlite3"))
+    try:
+        target = sqlite3.connect(str(backup))
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
+    return backup
+
+
+def delete_unused_patient(patient_id):
+    with database() as (conn, directory):
+        conn.execute("BEGIN IMMEDIATE")
+        if directory != root or conn.execute(
+            "SELECT 1 FROM sessions WHERE patient_id=?", (patient_id,)
+        ).fetchone():
+            raise ValueError("Patient has a session or registry changed. Refresh the page.")
+        backup = backup_registry(root)
+        changed = conn.execute("DELETE FROM patients WHERE patient_id=?", (patient_id,))
+        if changed.rowcount != 1:
+            raise ValueError("Patient no longer exists. Refresh the page.")
+    return backup
+
+
 def remove_empty(pid, sid):
     folder = root / "sessions" / str(UUID(sid))
     with database() as (conn, directory):
         conn.execute("BEGIN IMMEDIATE")
         if directory != root or not empty_folder(folder):
             raise ValueError("Folder missing, inaccessible or contains files. Nothing deleted.")
-        backups = root / "backups"
-        backups.mkdir(mode=0o700, exist_ok=True)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
-        backup = backups / f"registry-{stamp}.sqlite3"
-        source = sqlite3.connect(str(root / "registry.sqlite3"))
-        try:
-            target = sqlite3.connect(str(backup))
-            try:
-                source.backup(target)
-            finally:
-                target.close()
-        finally:
-            source.close()
+        backup = backup_registry(root)
         deleted = conn.execute("DELETE FROM sessions WHERE session_id=? AND patient_id=?", (sid, pid))
         if deleted.rowcount != 1:
             raise ValueError("Session changed. Refresh the page.")
@@ -262,11 +281,46 @@ if page == "Home":
 if page == "Database":
     st.code(str(root / "registry.sqlite3"), language=None)
     cleanup(visits)
+    linked = {v["patient_id"] for v in visits}
+    unused = [p for p in patients if p["patient_id"] not in linked]
+    if unused:
+        with st.expander(f"Delete patients without sessions ({len(unused)})"):
+            st.caption("Only unused demo IDs are eligible. A database backup is saved before removal.")
+            for patient in unused:
+                key = patient["patient_id"]
+                st.code(key, language=None)
+                st.caption(f"Created {patient['created_utc']} UTC · 0 sessions")
+                if st.checkbox("Confirm removal of this patient ID", key="confirm-p-"+key):
+                    if st.button("Delete patient", key="delete-p-"+key):
+                        try:
+                            backup = delete_unused_patient(key)
+                        except (OSError, ValueError, sqlite3.Error) as exc:
+                            st.error(str(exc))
+                        else:
+                            if state.get("pid") == key:
+                                state.pid = state.sid = None
+                            state.notice = f"Deleted unused ID {key[:8]}. Backup saved to {backup}"
+                            st.rerun()
     st.caption("Read-only view · Dates are UTC. Video files live alongside the database.")
     for title, rows in [("Patients", patients), ("Recording sessions", visits)]:
         st.subheader(f"{title} ({len(rows)})")
         st.dataframe(rows, hide_index=True)
     st.stop()
+
+if page == "AI processing":
+    with st.expander("Local input check", expanded=True):
+        st.caption("File inventory only. No videos are uploaded or processed here.")
+        st.code(str(camera.resolve()), language=None)
+        for title, base, pattern in [
+            ("Recordings", "data/raw", "*.mp4"),
+            ("Checkpoints", "results", "*.pt"),
+            ("Possible masks", "data", "*mask*.png"),
+        ]:
+            files = sorted((camera / base).rglob(pattern))
+            st.write(f"**{title}** · {len(files)}")
+            if files:
+                st.code("\n".join(str(f.relative_to(camera)) for f in files[:12]), language=None)
+        st.caption("Check the mask size and view before inference. A debug checkpoint cannot establish accuracy.")
 
 ids = [p["patient_id"] for p in patients]
 if page == "Patients":
