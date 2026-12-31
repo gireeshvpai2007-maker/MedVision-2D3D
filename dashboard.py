@@ -91,6 +91,8 @@ def go(page, patient=None, visit=None):
         state.history = [] if page == "Home" else (state.history + [state.page])[-20:]
         state.page = page
     if patient:
+        state.pop("search_"+page, None)
+        state.pop("patient_"+page+"_", None)
         state.pid = patient
         state.sid = visit
 
@@ -308,7 +310,7 @@ if page == "Database":
     st.stop()
 
 if page == "AI processing":
-    with st.expander("Local input check", expanded=True):
+    with st.expander("Local input check", expanded=False):
         st.caption("File inventory only. No videos are uploaded or processed here.")
         st.code(str(camera.resolve()), language=None)
         for title, base, pattern in [
@@ -322,28 +324,50 @@ if page == "AI processing":
                 st.code("\n".join(str(f.relative_to(camera)) for f in files[:12]), language=None)
         st.caption("Check the mask size and view before inference. A debug checkpoint cannot establish accuracy.")
 
+def normalized(value):
+    return "".join(value.lower().split()).replace("-", "").strip("{}")
+
+
 ids = [p["patient_id"] for p in patients]
-if page == "Patients":
-    if st.button("Register demo patient", type="primary"):
-        go("Recording sessions", create_patient()["patient_id"])
-        state.notice = "Patient registered. Choose a knee to create the first session."
-        st.rerun()
-    query = st.text_input("Search by patient ID").strip().lower()
-    ids = [key for key in ids if query in key.lower()]
+counts = dict.fromkeys(ids, 0)
+for visit in visits:
+    counts[visit["patient_id"]] += 1
+if page == "Patients" and st.button("Register demo patient", type="primary"):
+    go("Recording sessions", create_patient()["patient_id"])
+    state.notice = "Patient registered. Choose a knee to create the first session."
+    st.rerun()
 if not ids:
-    st.info("No matching patients. Register a demo patient on the Patients page.")
+    st.info("Register a demo patient on the Patients page.")
+    st.stop()
+
+query = normalized(st.text_input("Search by patient ID", key="search_"+page,
+                                 placeholder="Paste a full ID or the first 8 characters and press Enter"))
+matches = [key for key in ids if query in normalized(key)]
+if not matches:
+    st.warning("No matching patient ID. Check the ID or clear the search. Session IDs are separate.")
     st.stop()
 selected = state.get("pid")
-pid = st.selectbox("Patient ID", ids, index=ids.index(selected) if selected in ids else 0,
-                   key="patient_"+page)
-if selected != pid:
+work = page in ("AI processing", "Results")
+if work and selected not in matches:
+    selected = next((v["patient_id"] for v in visits if v["patient_id"] in matches), None)
+pid = st.selectbox("Patient ID", matches,
+                   index=matches.index(selected) if selected in matches else 0,
+                   key=f"patient_{page}_{query}")
+if state.get("pid") != pid:
     state.pid, state.sid = pid, None
 records = get_patient(UUID(pid))["sessions"][::-1]
+st.caption(f"{len(matches)} matching ID(s) · Selected patient {pid[:8]} · {len(records)} session(s)")
 if page == "Patients":
     st.subheader(f"Visit history ({len(records)})")
     if records:
         st.dataframe([status(r) for r in records], hide_index=True)
-    st.button("Manage recordings", on_click=go, args=("Recording sessions", pid))
+        for r in records:
+            visit_id = r["session_id"]
+            a, b, c = st.columns([3, 2, 2])
+            a.write(f"{r['created_utc']} UTC · {r['knee']} · {visit_id[:8]}")
+            b.button("Process", key="process"+visit_id, on_click=go, args=("AI processing", pid, visit_id))
+            c.button("Results", key="results"+visit_id, on_click=go, args=("Results", pid, visit_id))
+    st.button("Manage recordings", on_click=go, args=("Recording sessions", pid, state.get("sid")))
     st.stop()
 if page == "Recording sessions":
     knee = st.selectbox("Knee for new session", ["left", "right", "both"])
@@ -352,13 +376,24 @@ if page == "Recording sessions":
         state.notice = "Session created."
         st.rerun()
 if not records:
-    st.info("This patient has no visits. Create one under Recording sessions.")
+    if work:
+        st.info(f"Patient {pid[:8]} has no sessions yet. Create a session or open a saved visit below.")
+        st.button("Go to recording sessions", on_click=go, args=("Recording sessions", pid))
+        if visits:
+            st.subheader("Saved visits across all patients")
+            for v in visits:
+                info = status(v)
+                label = "Predictions" if info["Predictions"] else "Aligned" if info["Aligned"] else "No outputs"
+                st.button(f"Open {v['patient_id'][:8]} · {v['created_utc']} UTC · {v['knee']} · {info['Cameras']}/4 cameras · {label}",
+                          key="visit"+v["session_id"], on_click=go, args=(page, v["patient_id"], v["session_id"]))
+    else:
+        st.info("Choose the knee above and click Create session to add videos.")
     st.stop()
 options = [r["session_id"] for r in records]
 names = {r["session_id"]: f"{r['created_utc']} UTC · {r['knee']} · {r['session_id']}" for r in records}
 sid = st.selectbox("Recording session", options, format_func=names.get,
                    index=options.index(state.sid) if state.get("sid") in options else 0,
-                   key=page+pid+options[0])
+                   key=page+pid+options[0]+query)
 state.sid = sid
 record = records[options.index(sid)]
 folder = root / "sessions" / str(UUID(sid))
