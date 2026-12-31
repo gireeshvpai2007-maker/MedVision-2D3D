@@ -1,5 +1,7 @@
 """Local MedVision research console. Run from the registry checkout."""
 import json
+from datetime import datetime, timezone
+import sqlite3
 import os
 from pathlib import Path
 import shutil
@@ -106,6 +108,85 @@ def status(row):
             "Predictions": (path / "front.jsonl").is_file()}
 
 
+def empty_folder(path):
+    try:
+        return (path.is_dir() and path.resolve() == path
+                and next(path.iterdir(), None) is None)
+    except OSError:
+        return False
+
+
+def remove_empty(pid, sid):
+    folder = root / "sessions" / str(UUID(sid))
+    with database() as (conn, directory):
+        conn.execute("BEGIN IMMEDIATE")
+        if directory != root or not empty_folder(folder):
+            raise ValueError("Folder missing, inaccessible or contains files. Nothing deleted.")
+        backups = root / "backups"
+        backups.mkdir(mode=0o700, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+        backup = backups / f"registry-{stamp}.sqlite3"
+        source = sqlite3.connect(str(root / "registry.sqlite3"))
+        try:
+            target = sqlite3.connect(str(backup))
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        finally:
+            source.close()
+        deleted = conn.execute("DELETE FROM sessions WHERE session_id=? AND patient_id=?", (sid, pid))
+        if deleted.rowcount != 1:
+            raise ValueError("Session changed. Refresh the page.")
+        folder.rmdir()  # Atomic refusal if any files appeared during confirmation.
+        try:
+            conn.commit()
+        except sqlite3.Error:
+            folder.mkdir(exist_ok=True)
+            raise
+    return backup
+
+
+def cleanup(rows):
+    eligible = [r for r in rows if empty_folder(root / "sessions" / str(UUID(r["session_id"])))]
+    if not eligible:
+        st.caption("No empty session folders available for deletion.")
+        return
+    with st.expander(f"Delete empty sessions ({len(eligible)})"):
+        st.caption("Only completely empty folders qualify. Each deletion backs up SQLite and keeps the patient.")
+        for row in eligible:
+            key = row["session_id"]
+            st.write(f"**{row['knee'].title()} knee** · {row['created_utc']} UTC · Patient {row['patient_id'][:8]}")
+            st.caption(f"Session {key}")
+            if st.checkbox("Confirm removal of this empty session", key="confirm"+key):
+                if st.button("Delete empty session", key="delete"+key):
+                    try:
+                        backup = remove_empty(row["patient_id"], key)
+                    except (OSError, ValueError, sqlite3.Error) as exc:
+                        st.error(str(exc))
+                    else:
+                        if state.get("sid") == key:
+                            state.sid = None
+                        state.notice = f"Removed empty session {key[:8]}. Backup saved to {backup}"
+                        st.rerun()
+
+
+st.markdown("""
+<style>
+.block-container {max-width:1350px;padding-top:3.7rem}
+[data-testid="stSidebar"] {background:#10293a}
+[data-testid="stSidebar"] :is(p,h1,h2,span){color:#edf7fc}
+[data-testid="stSidebar"] button {background:#17384c;border:1px solid #285067;
+justify-content:flex-start;padding:.6rem 1rem;border-radius:10px}
+[data-testid="stSidebar"] button:hover {background:#205568}
+button[kind="primary"],[data-testid="stSidebar"] button[kind="primary"]{
+background:#08786f;border-color:#08786f;color:white}
+[data-testid="stMetric"] {border-left:4px solid #13a89c;padding-left:16px}
+[data-testid="stMetricValue"] {font-weight:650}
+h1 {font-size:2.05rem!important;letter-spacing:-.04em}
+h3 {font-size:1.15rem!important}
+</style>
+""", unsafe_allow_html=True)
 with database() as (db, root):
     patients = [dict(r) for r in db.execute("SELECT * FROM patients ORDER BY rowid DESC")]
     visits = [dict(r) for r in db.execute("SELECT * FROM sessions ORDER BY rowid DESC")]
@@ -114,8 +195,8 @@ page = state.page
 with st.sidebar:
     st.title("MedVision")
     st.caption("KNEE LANDMARK RESEARCH")
-    for name in PAGES:
-        st.button(name, on_click=go, args=(name,), use_container_width=True,
+    for name, icon in zip(PAGES, ["dashboard", "group", "videocam", "memory", "analytics", "storage"]):
+        st.button(name, icon=f":material/{icon}:", on_click=go, args=(name,), use_container_width=True,
                   type="primary" if page == name else "secondary")
     st.divider()
     st.caption(f"Local SQLite  /  {len(patients)} patients  /  {len(visits)} sessions")
@@ -162,10 +243,15 @@ if page == "Home":
             except Exception as exc:
                 st.error(str(exc))
     st.subheader("Recent sessions")
+    filt = st.radio("Show sessions", ["All", "Four cameras", "Partial", "No videos"], horizontal=True, label_visibility="collapsed")
+    summary = [s for s in summary if filt == "All" or filt == ("Four cameras" if s["Cameras"] == 4 else "Partial" if s["Cameras"] else "No videos")]
     if not summary:
-        st.info("Start a demo or register a patient.")
+        st.info("No sessions in this view.")
     for s in summary[:5]:
-        a, b, c = st.columns([3, 3, 1])
+        a, b, badge, c = st.columns([3, 2.5, 2, 1.2], vertical_alignment="center")
+        label = "Predicted" if s["Predictions"] else "Aligned" if s["Aligned"] else "Ready" if s["Cameras"] == 4 else "Incomplete" if s["Cameras"] else "No videos"
+        color = "green" if label in ("Predicted", "Aligned") else "blue" if label == "Ready" else "orange"
+        badge.markdown(f":{color}-badge[{label}]")
         a.write(f"{s['Created (UTC)']} UTC · {s['Knee']}")
         b.write(f"{s['Patient'][:8]} · {s['Cameras']}/4 cameras")
         dest = "Results" if s["Predictions"] or s["Aligned"] else "Recording sessions"
@@ -175,6 +261,7 @@ if page == "Home":
 
 if page == "Database":
     st.code(str(root / "registry.sqlite3"), language=None)
+    cleanup(visits)
     st.caption("Read-only view · Dates are UTC. Video files live alongside the database.")
     for title, rows in [("Patients", patients), ("Recording sessions", visits)]:
         st.subheader(f"{title} ({len(rows)})")
