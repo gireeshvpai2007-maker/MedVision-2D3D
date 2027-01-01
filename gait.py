@@ -93,32 +93,55 @@ def analyze(source):
     return rows, previews
 
 
-def app():
+def app(camera=None):
     import streamlit as st
     import pandas as pd
-    st.set_page_config(page_title="MedVision | Gait", layout="wide")
-    st.title("MedVision / Knee flexion")
+    if camera is None:
+        st.set_page_config(page_title="MedVision | Gait", layout="wide")
+        st.title("MedVision / Knee flexion")
     st.caption("2D projected bend · Straight leg = 0° · Research prototype only")
     st.info("Use a stationary side view of one walker. Front views are for testing only. Low-confidence joints are left blank. This estimate cannot distinguish hyperextension.")
-    clip = st.file_uploader("Walking video · MP4", type=["mp4"])
-    if clip is None:
-        return
-    st.video(clip.getvalue())
-    st.caption("First run downloads the Google pose model. Processing runs locally.")
-    if st.button("Analyse walking video", type="primary"):
+    files = sorted((camera / "data/raw").rglob("*.mp4")) if camera else []
+    if files and st.radio("Video source", ["Upload", "Local recordings"], horizontal=True) == "Local recordings":
+        path = st.selectbox("Recording", files, format_func=lambda f: str(f.relative_to(camera)))
+        if not st.checkbox("Analyse selected recording"):
+            return
+        data = path.read_bytes()
+    else:
+        clip = st.file_uploader("Upload an MP4 to start automatically", type=["mp4"])
+        if clip is None:
+            return
+        data = clip.getvalue()
+    key = hashlib.sha256(data).hexdigest()
+    st.caption("First run downloads the Google pose model. Video processing stays local.")
+    saved = st.session_state.get("analysis")
+    if not saved or saved[0] != key:
         with st.spinner("Estimating pose and measuring knee angles…"):
             try:
-                st.session_state.analysis = (clip.file_id, *analyze(io.BytesIO(clip.getvalue())))
+                saved = (key, *analyze(io.BytesIO(data)))
+                st.session_state.analysis = saved
             except Exception as exc:
-                st.error(str(exc))
+                st.error(f"Analysis failed ({type(exc).__name__}): {exc}")
+                st.button("Retry analysis")
                 return
-    saved = st.session_state.get("analysis")
-    if not saved or saved[0] != clip.file_id:
-        return
     _, rows, previews = saved
     df = pd.DataFrame(rows)
-    st.subheader("Projected flexion by time")
-    st.line_chart(df, x="time_ms", y=["left_deg","right_deg"], color=["#099d83","#df9220"])
+    has_angles = df[["left_deg", "right_deg"]].notna().any(axis=1)
+    if not has_angles.any():
+        st.warning("No reliable angles found. Use one walker in a clear side view with hips, knees and ankles visible throughout.")
+    else:
+        first = int(has_angles.idxmax())
+        idx = int(st.number_input("Frame number", 0, len(rows)-1, first, key="gait_frame_"+key))
+        st.caption(f"Timestamp {rows[idx]['time_ms']} ms · Estimated 2D flexion")
+        for col, side in zip(st.columns(2), ["left", "right"]):
+            value = rows[idx][side+"_deg"]
+            col.metric(side.title()+" knee", "Unavailable" if value is None else f"{value:.1f}°")
+        st.subheader("Projected flexion by time")
+        st.line_chart(df, x="time_ms", y=[s for s in ["left_deg","right_deg"] if df[s].notna().any()])
+    with st.expander("Source video"):
+        st.video(data)
+    with st.expander("All frame measurements"):
+        st.dataframe(df)
     for col, side in zip(st.columns(2), ["left","right"]):
         vals = df[side+"_deg"].dropna()
         col.metric(side.title()+" · frames with estimates", f"{len(vals)} / {len(rows)}")
