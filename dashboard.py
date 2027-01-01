@@ -310,6 +310,32 @@ if page == "Database":
     st.stop()
 
 if page == "AI processing":
+    raw_dir = camera / "data" / "raw"
+    clips = sorted(raw_dir.rglob("*.mp4"))
+    if clips:
+        with st.expander("Source video review", expanded=True):
+            st.caption("Local playback and frame timing only. No landmark predictions or database writes.")
+            clip = st.selectbox("Source recording", clips, format_func=lambda f: str(f.relative_to(raw_dir)))
+            if st.checkbox("Inspect recording", key="review"+str(clip)):
+                try:
+                    with av.open(str(clip)) as src:
+                        stream = src.streams.video[0]
+                        limit = min(stream.frames or 300, 300)
+                        index = st.slider("Frame index · first 300 frames", 0, limit-1, 0,
+                                          key="frame"+str(clip)) if limit > 1 else 0
+                        left, right = st.columns(2)
+                        left.video(str(clip), muted=True, loop=True)
+                        for number, frame in enumerate(src.decode(video=0)):
+                            if number == index:
+                                right.image(frame.to_image(), use_container_width=True)
+                                timing = f"{frame.time*1000:.2f} ms" if frame.time is not None else "unknown"
+                                fps = float(stream.average_rate) if stream.average_rate else None
+                                st.caption(f"{frame.width} × {frame.height} · {fps or 'Unknown'} fps · Frame {index} · PTS {timing}")
+                                break
+                        else:
+                            st.warning("This frame is past the end of the clip.")
+                except (OSError, ValueError, IndexError, av.FFmpegError) as exc:
+                    st.error(f"Could not decode this recording: {exc}")
     with st.expander("Local input check", expanded=False):
         st.caption("File inventory only. No videos are uploaded or processed here.")
         st.code(str(camera.resolve()), language=None)
