@@ -80,7 +80,7 @@ def run(folder, script, *args):
 
 st.set_page_config(page_title="MedVision | Research", layout="wide")
 
-PAGES = ["Home", "Patients", "Recording sessions", "AI processing", "Results", "Database"]
+PAGES = ["Home", "Patients", "Recording sessions", "AI processing", "Gait analysis", "Results", "Database"]
 state = st.session_state
 state.setdefault("page", "Home")
 state.setdefault("history", [])
@@ -216,8 +216,8 @@ page = state.page
 with st.sidebar:
     st.title("MedVision")
     st.caption("KNEE LANDMARK RESEARCH")
-    for name, icon in zip(PAGES, ["dashboard", "group", "videocam", "memory", "analytics", "storage"]):
-        st.button(name, icon=f":material/{icon}:", on_click=go, args=(name,), use_container_width=True,
+    for name, icon in zip(PAGES, ["dashboard", "group", "videocam", "memory", "directions_walk", "analytics", "storage"]):
+        st.button("Knee landmarks" if name == "AI processing" else name, icon=f":material/{icon}:", on_click=go, args=(name,), use_container_width=True,
                   type="primary" if page == name else "secondary")
     st.divider()
     st.caption(f"Local SQLite  /  {len(patients)} patients  /  {len(visits)} sessions")
@@ -228,6 +228,11 @@ if page != "Home":
 st.title("Research dashboard" if page == "Home" else page)
 if state.get("notice"):
     st.success(state.pop("notice"))
+
+if page == "Gait analysis":
+    import gait
+    gait.app(camera)
+    st.stop()
 
 if page == "Home":
     summary = [status(v) for v in visits]
